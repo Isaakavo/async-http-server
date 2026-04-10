@@ -1,4 +1,3 @@
-import java.lang.invoke.MethodHandles.loop
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.nio.channels.SelectionKey
@@ -6,20 +5,17 @@ import java.nio.channels.Selector
 import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 
-
 fun main() {
     val selector = Selector.open()
-    val serverSocketChannel = ServerSocketChannel
-        .open()
-    serverSocketChannel.configureBlocking(false)
-
+    val serverSocketChannel = ServerSocketChannel.open()
     val serverSocket = serverSocketChannel.socket()
+    val buffer = ByteBuffer.allocate(256)
+
+    serverSocketChannel.configureBlocking(false)
     serverSocket.bind(InetSocketAddress(8080))
     serverSocketChannel.register(selector, SelectionKey.OP_ACCEPT)
 
-    val buffer = ByteBuffer.allocate(256)
-
-    while(true) {
+    while (true) {
         println("Server listening on 8080")
         selector.select()
         println("Selecting...")
