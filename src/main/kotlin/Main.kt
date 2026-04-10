@@ -1,79 +1,111 @@
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.nio.channels.SelectionKey
 import java.nio.channels.Selector
 import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
+import kotlin.concurrent.thread
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+
+fun log(tag: String) = println("[${System.currentTimeMillis()}] $tag | thread: ${Thread.currentThread().name}")
 
 suspend fun main() {
-    val selector = Selector.open()
-    val serverSocketChannel = ServerSocketChannel.open()
-    val serverSocket = serverSocketChannel.socket()
-    val buffer = ByteBuffer.allocate(256)
+    coroutineScope {
+        val selector = Selector.open()
+        val serverSocketChannel = ServerSocketChannel.open()
 
-    serverSocketChannel.configureBlocking(false)
-    serverSocket.bind(InetSocketAddress(8080))
-    serverSocketChannel.register(selector, SelectionKey.OP_ACCEPT)
+        serverSocketChannel.configureBlocking(false)
+        serverSocketChannel.socket().bind(InetSocketAddress(8080))
+        serverSocketChannel.register(selector, SelectionKey.OP_ACCEPT)
 
+        launch(Dispatchers.IO) { runSelectorLoop(selector, this) }
+        awaitCancellation()
+    }
+}
+
+fun runSelectorLoop(
+    selector: Selector,
+    scope: CoroutineScope,
+) {
     while (true) {
+        log("[SELECT]")
         selector.select()
-        println("[SELECT] thread ${Thread.currentThread().name}")
-        val keys = selector.selectedKeys()
-        val iterator = keys.iterator()
+        val iterator = selector.selectedKeys().iterator()
         while (iterator.hasNext()) {
             val key = iterator.next()
+            iterator.remove()
+
             when {
                 key.isAcceptable -> {
-                    withContext(Dispatchers.IO) {
-                        println("[ACCEPT] thread: ${Thread.currentThread().name}")
-                        val client = serverSocketChannel.accept()
-                        client.configureBlocking(false)
-                        client.register(selector, SelectionKey.OP_READ)
+                    log("[ACCEPT]")
+                    val client = (key.channel() as ServerSocketChannel).accept()
+                    client?.let {
+                        it.configureBlocking(false)
+                        scope.launch {
+                            log("[LAUNCH]")
+                            handleConnection(it, selector)
+                        }
                     }
                 }
 
                 key.isReadable -> {
-                    println("[READ] thread: ${Thread.currentThread().name}")
-                    val client = key.channel() as SocketChannel
-                    val read = client.asyncRead(buffer)
-
-                    if (read > 0) {
-                        buffer.flip()
-                        val firstLine = Charsets.UTF_8.decode(buffer).toString().lines().firstOrNull() ?: "unknown"
-                        println("[READ] request: $firstLine")
-                        buffer.clear()
-                        val response = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
-                        val responseBuffer = ByteBuffer.wrap(response.toByteArray())
-                        client.asyncWrite(responseBuffer)
-                        client.asyncClose()
-                    } else {
-                        client.asyncClose()
-                        println("Socket is closed. Comeback soon")
-                    }
+                    log("[READABLE]")
+                    val continuation = key.attachment() as? Continuation<Unit>
+                    key.interestOps(0)
+                    key.attach(null)
+                    continuation?.resume(Unit)
                 }
             }
-            iterator.remove()
         }
     }
 }
 
-suspend fun SocketChannel.asyncWrite(buffer: ByteBuffer) {
-    withContext(Dispatchers.IO) {
-        println("[WRITE] thread ${Thread.currentThread().name}")
-        this@asyncWrite.write(buffer)
-    }
-}
+suspend fun SocketChannel.awaitReadable(selector: Selector) =
+    suspendCancellableCoroutine<Unit> { continuation ->
+        selector.wakeup()
+        log("[AWAIT]")
+        val key = this.register(selector, SelectionKey.OP_READ)
+        key.attach(continuation)
 
-suspend fun SocketChannel.asyncRead(buffer: ByteBuffer) =
-    withContext(Dispatchers.IO) {
-        this@asyncRead.read(buffer)
+        continuation.invokeOnCancellation {
+            key.cancel()
+            this.close()
+        }
     }
 
-suspend fun SocketChannel.asyncClose() {
-    withContext(Dispatchers.IO) {
-        println("[CLOSE] thread ${Thread.currentThread().name}")
-        this@asyncClose.close()
+suspend fun handleConnection(
+    client: SocketChannel,
+    selector: Selector,
+) {
+    log("[HANDLE]")
+    val buffer = ByteBuffer.allocate(4096)
+
+    client.awaitReadable(selector)
+
+    val read = client.read(buffer)
+    if (read > 0) {
+        buffer.flip()
+        val firstLine =
+            Charsets.UTF_8
+                .decode(buffer)
+                .toString()
+                .lines()
+                .firstOrNull() ?: "unknown"
+        log("[READ] request: $firstLine")
+        buffer.clear()
+        val response = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+        client.write(ByteBuffer.wrap(response.toByteArray()))
+    } else {
+        println("read was -1")
     }
+    client.close()
+    log("[CLOSE]")
 }
