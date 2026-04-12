@@ -6,6 +6,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.nio.channels.SelectionKey
@@ -18,23 +19,24 @@ import kotlin.coroutines.resume
 fun log(tag: String) = println("[${System.currentTimeMillis()}] $tag | thread: ${Thread.currentThread().name}")
 
 suspend fun main() {
-    supervisorScope {
-        val selector = Selector.open()
-        val serverSocketChannel = ServerSocketChannel.open()
-
-        serverSocketChannel.configureBlocking(false)
-        serverSocketChannel.socket().bind(InetSocketAddress(8080))
-        serverSocketChannel.register(selector, SelectionKey.OP_ACCEPT)
-
-        val handler =
-            CoroutineExceptionHandler { _, exception ->
-                println("[ERROR] ${exception.message}")
-            }
-
-        launch(Dispatchers.IO + handler) {
-            runSelectorLoop(selector, this@supervisorScope)
+    val handler =
+        CoroutineExceptionHandler { _, exception ->
+            println("[ERROR] ${exception.message}")
         }
-        awaitCancellation()
+    withContext(handler) {
+        supervisorScope {
+            val selector = Selector.open()
+            val serverSocketChannel = ServerSocketChannel.open()
+
+            serverSocketChannel.configureBlocking(false)
+            serverSocketChannel.socket().bind(InetSocketAddress(8080))
+            serverSocketChannel.register(selector, SelectionKey.OP_ACCEPT)
+
+            launch(Dispatchers.IO) {
+                runSelectorLoop(selector, this@supervisorScope)
+            }
+            awaitCancellation()
+        }
     }
 }
 
