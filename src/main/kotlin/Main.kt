@@ -2,8 +2,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
@@ -11,23 +12,28 @@ import java.nio.channels.SelectionKey
 import java.nio.channels.Selector
 import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
-import kotlin.concurrent.thread
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 
 fun log(tag: String) = println("[${System.currentTimeMillis()}] $tag | thread: ${Thread.currentThread().name}")
 
 suspend fun main() {
-    coroutineScope {
-        val selector = Selector.open()
-        val serverSocketChannel = ServerSocketChannel.open()
+    try {
+        coroutineScope {
+            val selector = Selector.open()
+            val serverSocketChannel = ServerSocketChannel.open()
 
-        serverSocketChannel.configureBlocking(false)
-        serverSocketChannel.socket().bind(InetSocketAddress(8080))
-        serverSocketChannel.register(selector, SelectionKey.OP_ACCEPT)
+            serverSocketChannel.configureBlocking(false)
+            serverSocketChannel.socket().bind(InetSocketAddress(8080))
+            serverSocketChannel.register(selector, SelectionKey.OP_ACCEPT)
 
-        launch(Dispatchers.IO) { runSelectorLoop(selector, this) }
-        awaitCancellation()
+            launch(Dispatchers.IO) {
+                runSelectorLoop(selector, this)
+            }
+            awaitCancellation()
+        }
+    } catch (e: Exception) {
+        println("[ERROR] ${e.message}")
     }
 }
 
@@ -35,9 +41,8 @@ fun runSelectorLoop(
     selector: Selector,
     scope: CoroutineScope,
 ) {
-    while (true) {
-        log("[SELECT]")
-        selector.select()
+    while (scope.isActive) {
+        selector.select(100)
         val iterator = selector.selectedKeys().iterator()
         while (iterator.hasNext()) {
             val key = iterator.next()
@@ -51,7 +56,9 @@ fun runSelectorLoop(
                         it.configureBlocking(false)
                         scope.launch {
                             log("[LAUNCH]")
-                            handleConnection(it, selector)
+                            client.use { client ->
+                                handleConnection(client, selector)
+                            }
                         }
                     }
                 }
@@ -99,6 +106,12 @@ suspend fun handleConnection(
                 .toString()
                 .lines()
                 .firstOrNull() ?: "unknown"
+        if (firstLine.contains("failing")) {
+            throw RuntimeException("intentional test failure")
+        }
+        if (firstLine.contains("normal")) {
+            delay(3000) // keep this coroutine suspended while /failing comes in
+        }
         log("[READ] request: $firstLine")
         buffer.clear()
         val response = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
