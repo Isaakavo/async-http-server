@@ -32,7 +32,7 @@ suspend fun main() {
             }
 
         launch(Dispatchers.IO + handler) {
-            runSelectorLoop(selector, this)
+            runSelectorLoop(selector, this@supervisorScope)
         }
         awaitCancellation()
     }
@@ -57,6 +57,7 @@ fun runSelectorLoop(
                         it.configureBlocking(false)
                         scope.launch {
                             log("[LAUNCH]")
+                            // use is already closing the connection if something fails
                             client.use { client ->
                                 handleConnection(client, selector)
                             }
@@ -114,6 +115,5 @@ suspend fun handleConnection(
     } else {
         println("read was -1")
     }
-    client.close()
     log("[CLOSE]")
 }
