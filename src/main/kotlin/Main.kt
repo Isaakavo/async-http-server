@@ -1,7 +1,7 @@
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
@@ -26,7 +26,12 @@ suspend fun main() {
         serverSocketChannel.socket().bind(InetSocketAddress(8080))
         serverSocketChannel.register(selector, SelectionKey.OP_ACCEPT)
 
-        launch(Dispatchers.IO) {
+        val handler =
+            CoroutineExceptionHandler { _, exception ->
+                println("[ERROR] ${exception.message}")
+            }
+
+        launch(Dispatchers.IO + handler) {
             runSelectorLoop(selector, this)
         }
         awaitCancellation()
@@ -51,13 +56,9 @@ fun runSelectorLoop(
                     client?.let {
                         it.configureBlocking(false)
                         scope.launch {
-                            try {
-                                log("[LAUNCH]")
-                                client.use { client ->
-                                    handleConnection(client, selector)
-                                }
-                            } catch (e: Exception) {
-                                println("[ERROR] ${e.message}")
+                            log("[LAUNCH]")
+                            client.use { client ->
+                                handleConnection(client, selector)
                             }
                         }
                     }
